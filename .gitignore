@@ -1,0 +1,14 @@
+# Data files
+backend/data.md
+
+# Python
+backend/venv/
+backend/__pycache__/
+*.pyc
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Node (if any)
+node_modules/

@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sokki MD Editor (Live)</title>
+    <!-- Marked.js for Markdown parsing -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <!-- Socket.IO Client -->
+    <script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 0; font-family: sans-serif; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+        
+        header {
+            background: #333; color: white; padding: 0.5rem 1rem; display: flex; justify-content: space-between; align-items: center; height: 50px; flex-shrink: 0;
+        }
+        
+        .btn-group { display: flex; gap: 5px; align-items: center; }
+        .btn { padding: 4px 8px; cursor: pointer; font-size: 0.8rem; background: #555; color: white; border: 1px solid #777; border-radius: 3px; }
+        .btn:hover { background: #666; }
+        
+        #status { font-size: 0.8rem; color: #aaa; margin-left: 10px; white-space: nowrap; }
+
+        .container {
+            display: flex;
+            flex: 1;
+            /* Explicitly calculate height to fill remaining space */
+            height: calc(100vh - 50px);
+            width: 100%;
+        }
+
+        /* Editor Styles */
+        #editor-pane {
+            flex: 1;
+            border-right: 1px solid #ddd;
+            display: flex;
+            flex-direction: column;
+            height: 100%; /* Force full height */
+            background-color: #f9f9f9;
+        }
+
+        textarea {
+            width: 100%;
+            height: 100%;
+            border: none;
+            padding: 20px;
+            padding-bottom: 50vh; /* Keep the scroll margin feature */
+            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+            font-size: 16px;
+            line-height: 1.6;
+            resize: none;
+            outline: none;
+            background-color: transparent; /* Textarea background handled by pane */
+            color: #333;
+            display: block; /* Remove inline spacing issues */
+        }
+
+        /* Preview Styles */
+        #preview-pane {
+            flex: 1;
+            padding: 20px;
+            padding-bottom: 50vh; /* Keep the scroll margin feature */
+            overflow-y: auto;
+            background-color: #fff;
+            line-height: 1.6;
+            height: 100%; /* Force full height */
+        }
+
+        /* Markdown Styles */
+        #preview-pane h1, #preview-pane h2, #preview-pane h3 { border-bottom: 1px solid #eaecef; padding-bottom: .3em; }
+        #preview-pane code { background-color: #f6f8fa; padding: 0.2em 0.4em; border-radius: 3px; font-family: monospace; }
+        #preview-pane pre { background-color: #f6f8fa; padding: 16px; overflow: auto; border-radius: 6px; }
+        #preview-pane blockquote { border-left: 4px solid #dfe2e5; color: #6a737d; padding-left: 1em; margin: 0; }
+        #preview-pane ul, #preview-pane ol { padding-left: 2em; }
+
+        /* Help Button & Panel Styles */
+        #help-toggle {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 40px;
+            height: 40px;
+            background: #333;
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+            z-index: 1000;
+            border: 1px solid #555;
+        }
+        #help-toggle:hover { background: #444; }
+
+        #help-panel {
+            display: none;
+            position: fixed;
+            bottom: 70px;
+            right: 20px;
+            width: 300px;
+            max-height: 80vh;
+            background: #fff;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            z-index: 1000;
+            overflow-y: auto;
+            padding: 1.2rem;
+            font-size: 0.85rem;
+            color: #333;
+        }
+        #help-panel h3 { margin-top: 0; border-bottom: 2px solid #333; padding-bottom: 5px; font-size: 1rem; }
+        #help-panel ul { padding-left: 1.2rem; margin: 0.5rem 0; }
+        #help-panel li { margin-bottom: 0.6rem; line-height: 1.4; }
+        #help-panel kbd {
+            background: #eee;
+            border-radius: 3px;
+            padding: 1px 4px;
+            border: 1px solid #ccc;
+            font-family: monospace;
+            font-size: 0.8rem;
+        }
+
+        /* Connection Modal Styles */
+        #connection-modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.7);
+            z-index: 9999;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+        }
+        .modal-content {
+            background: #333;
+            padding: 2rem;
+            border-radius: 8px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+            border: 1px solid #ff4444;
+        }
+        .modal-content h2 { color: #ff4444; margin-top: 0; }
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-left-color: #ff4444;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            margin: 1rem auto;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+<div id="help-toggle">?</div>
+<div id="help-panel">
+    <h3>Sokki MD Editor 使い方</h3>
+    <ul>
+        <li><strong>見出し:</strong> <kbd>#1</kbd>〜<kbd>#6</kbd> + <kbd>Space/Tab</kbd></li>
+        <li><strong>表の作成:</strong> <kbd>t1</kbd>〜<kbd>t9</kbd> + <kbd>Space/Tab</kbd></li>
+        <li><strong>表の列追加:</strong> 表内で <kbd>Ctrl</kbd> + <kbd>.</kbd></li>
+        <li><strong>段落変え:</strong> <kbd>Enter</kbd> (空行が入ります)</li>
+        <li><strong>改行:</strong> <kbd>Shift</kbd> + <kbd>Enter</kbd> (<code>&lt;br&gt;</code>)</li>
+        <li><strong>リスト/表の継続:</strong> 文末で <kbd>Enter</kbd></li>
+        <li><strong>太字:</strong> <kbd>Ctrl</kbd> + <kbd>B</kbd></li>
+        <li><strong>斜体:</strong> <kbd>Ctrl</kbd> + <kbd>I</kbd></li>
+        <li><strong>下線:</strong> <kbd>Ctrl</kbd> + <kbd>U</kbd></li>
+    </ul>
+    <p style="font-size: 0.75rem; color: #666; border-top: 1px solid #eee; padding-top: 8px; margin-top: 10px;">
+        ※全角の ＃１ や ｔ３ にも対応しています。<br>
+        ※データはリアルタイムで自動保存されます。
+    </p>
+</div>
+
+<div id="connection-modal">
+    <div class="modal-content">
+        <h2>Connection Lost</h2>
+        <p>サーバーとの接続が切れました。<br>再接続を待機しています...</p>
+        <div class="spinner"></div>
+    </div>
+</div>
+
+<header>
+    <div><strong>Sokki</strong> MD Editor <span style="font-size:0.8em; opacity:0.7;">(Live)</span></div>
+    <div style="display: flex; align-items: center;">
+        <div class="btn-group">
+            <select id="download-format" style="padding: 4px; font-size: 0.8rem; background: #555; color: white; border: 1px solid #777; border-radius: 3px;">
+                <option value="md">Markdown (.md)</option>
+                <option value="txt">Plain Text (.txt)</option>
+                <option value="docx">Word (.docx)</option>
+            </select>
+            <button class="btn" id="btn-download">Download</button>
+        </div>
+        <div id="status">Connecting...</div>
+    </div>
+</header>
+
+<div class="container">
+    <div id="editor-pane">
+        <textarea id="editor" placeholder="Type here..."></textarea>
+    </div>
+    <div id="preview-pane"></div>
+</div>
+
+<script>
+    const editor = document.getElementById('editor');
+    const preview = document.getElementById('preview-pane');
+    const status = document.getElementById('status');
+    const downloadFormat = document.getElementById('download-format');
+    const btnDownload = document.getElementById('btn-download');
+    const connectionModal = document.getElementById('connection-modal');
+    const helpToggle = document.getElementById('help-toggle');
+    const helpPanel = document.getElementById('help-panel');
+    
+    // Help Toggle Logic
+    helpToggle.addEventListener('click', () => {
+        const isVisible = helpPanel.style.display === 'block';
+        helpPanel.style.display = isVisible ? 'none' : 'block';
+    });
+    
+    // Close help when clicking outside
+    document.addEventListener('click', (e) => {
+        if (!helpToggle.contains(e.target) && !helpPanel.contains(e.target)) {
+            helpPanel.style.display = 'none';
+        }
+    });
+
+    // Connect to Socket.IO server (same host)
+    const socket = io();
+
+    // --- Markdown Rendering ---
+    function updatePreview() {
+        preview.innerHTML = marked.parse(editor.value);
+    }
+
+    // --- Helper: Trigger Download ---
+    function downloadFile(content, filename, type) {
+        const blob = new Blob([content], { type: type });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // --- Helper: Strip Markdown to Plain Text ---
+    function stripMarkdown(md) {
+        let text = md;
+        // Headers
+        text = text.replace(/^#+\s+/gm, '');
+        // Bold/Italic
+        text = text.replace(/(\*\*|__)(.*?)\1/g, '$2');
+        text = text.replace(/(\*|_)(.*?)\1/g, '$2');
+        // Links [text](url) -> text
+        text = text.replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1');
+        // Images ![alt](url) -> alt
+        text = text.replace(/!\[([^\]]*)\]\([^\)]+\)/g, '$1');
+        // Lists
+        text = text.replace(/^[\-\*]\s+/gm, ''); // Remove bullet
+        text = text.replace(/^\d+\.\s+/gm, ''); // Remove numbering
+        // Blockquotes
+        text = text.replace(/^>\s+/gm, '');
+        // HTML Tags
+        text = text.replace(/<[^>]*>/g, '');
+        
+        return text;
+    }
+
+    // --- Download Handler ---
+    btnDownload.addEventListener('click', async () => {
+        const format = downloadFormat.value;
+        const content = editor.value;
+
+        if (format === 'md') {
+            downloadFile(content, 'note.md', 'text/markdown');
+            return;
+        }
+
+        // For TXT and DOCX, we use the backend
+        status.textContent = "Generating file...";
+        try {
+            const endpoint = format === 'txt' ? '/export/txt' : '/export/docx';
+            const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ content: content })
+            });
+
+            if (!response.ok) throw new Error("Server error");
+
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = format === 'txt' ? 'note.txt' : 'note.docx';
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            status.textContent = "Connected";
+        } catch (e) {
+            console.error(e);
+            alert("Download failed: " + e.message);
+            status.textContent = "Error";
+        }
+    });
+
+    // --- Socket Events ---
+    socket.on('connect', () => {
+        status.textContent = "Connected";
+        if (connectionModal) connectionModal.style.display = 'none';
+    });
+
+    socket.on('disconnect', () => {
+        status.textContent = "Disconnected";
+        if (connectionModal) connectionModal.style.display = 'flex';
+    });
+
+    socket.on('update_text', (data) => {
+        // Only update if the content is effectively different
+        if (editor.value !== data.content) {
+            // Save cursor position
+            const start = editor.selectionStart;
+            const end = editor.selectionEnd;
+            
+            editor.value = data.content;
+            updatePreview();
+
+            // Restore cursor (attempt)
+            // Note: If content length changed significantly before cursor, this might be slightly off,
+            // but for "append" style editing it works well.
+            editor.selectionStart = start;
+            editor.selectionEnd = end;
+        }
+    });
+
+    // --- User Input Handling ---
+    // Emit changes immediately
+    editor.addEventListener('input', () => {
+        updatePreview();
+        status.textContent = "Syncing...";
+        socket.emit('text_change', { content: editor.value });
+        
+        // Reset status after a brief moment
+        setTimeout(() => {
+            if(status.textContent === "Syncing...") status.textContent = "Connected";
+        }, 500);
+    });
+
+    // --- The "Shorthand" Logic ---
+    editor.addEventListener('keydown', (e) => {
+        // Formatting Shortcuts (Ctrl/Meta + B, I, U)
+        if (e.ctrlKey || e.metaKey) {
+            const key = e.key.toLowerCase();
+            if (key === 'b') {
+                e.preventDefault();
+                toggleFormat('**');
+                return;
+            } else if (key === 'i') {
+                e.preventDefault();
+                toggleFormat('*');
+                return;
+            } else if (key === 'u') {
+                e.preventDefault();
+                toggleFormat('<u>', '</u>');
+                return;
+            } else if (e.key === '.' || e.key === '>') {
+                // Column Addition Shortcut (Ctrl + .)
+                if (addColumn(e)) return;
+            }
+        }
+
+        if (e.key === 'Tab' || e.key === ' ') {
+            if (handleShortcutKey(e)) {
+                // If the shortcut was triggered and handled, we stop here.
+                return;
+            }
+        }
+        
+        if (e.key === 'Enter') {
+            if (e.shiftKey) {
+                // Shift + Enter: Insert <br>
+                e.preventDefault();
+                insertText('<br>\n');
+            } else {
+                // Enter: Check for list continuation
+                handleEnterKey(e);
+            }
+        }
+    });
+
+    function handleShortcutKey(e) {
+        const start = editor.selectionStart;
+        const value = editor.value;
+        const textBefore = value.substring(0, start);
+        
+        // 1. Header Shortcut (#1 to #6)
+        const headerMatch = textBefore.match(/[#＃]([1-6１-６])$/);
+        if (headerMatch) {
+            e.preventDefault();
+            let levelChar = headerMatch[1];
+            if ("１２３４５６".includes(levelChar)) {
+                const fullWidthDigits = "１２３４５６";
+                levelChar = (fullWidthDigits.indexOf(levelChar) + 1).toString();
+            }
+            const level = parseInt(levelChar);
+            const hashes = '#'.repeat(level) + ' ';
+            const beforeMatch = value.substring(0, start - headerMatch[0].length);
+            const afterMatch = value.substring(start);
+            editor.value = beforeMatch + hashes + afterMatch;
+            editor.selectionStart = editor.selectionEnd = beforeMatch.length + hashes.length;
+            updatePreview();
+            socket.emit('text_change', { content: editor.value });
+            return true;
+        }
+
+        // 2. Table Shortcut (t1 to t9)
+        const tableMatch = textBefore.match(/[tｔ]([1-9１-９])$/);
+        if (tableMatch) {
+            e.preventDefault();
+            let numChar = tableMatch[1];
+            if ("１２３４５６７８９".includes(numChar)) {
+                numChar = ("１２３４５６７８９".indexOf(numChar) + 1).toString();
+            }
+            const cols = parseInt(numChar);
+            
+            // Generate Markdown Table
+            const headerRow = '| ' + Array(cols).fill('Header').join(' | ') + ' |\n';
+            const separatorRow = '| ' + Array(cols).fill('---').join(' | ') + ' |\n';
+            const bodyRow = '| ' + Array(cols).fill(' ').join(' | ') + ' |';
+            const tableTemplate = headerRow + separatorRow + bodyRow;
+            
+            const beforeMatch = value.substring(0, start - tableMatch[0].length);
+            const afterMatch = value.substring(start);
+            
+            editor.value = beforeMatch + tableTemplate + afterMatch;
+            // Place cursor in the first cell of the body row
+            const cursorOffset = headerRow.length + separatorRow.length + 2;
+            editor.selectionStart = editor.selectionEnd = beforeMatch.length + cursorOffset;
+            
+            updatePreview();
+            socket.emit('text_change', { content: editor.value });
+            return true;
+        }
+        return false;
+    }
+
+    function addColumn(e) {
+        const start = editor.selectionStart;
+        const value = editor.value;
+        const lines = value.split('\n');
+        
+        // Find current line index
+        let currentLineIdx = value.substring(0, start).split('\n').length - 1;
+        let currentLine = lines[currentLineIdx];
+
+        if (!currentLine.trim().startsWith('|')) return false;
+        e.preventDefault();
+
+        // Find table boundaries
+        let startLine = currentLineIdx;
+        while (startLine > 0 && lines[startLine - 1].trim().startsWith('|')) {
+            startLine--;
+        }
+        let endLine = currentLineIdx;
+        while (endLine < lines.length - 1 && lines[endLine + 1].trim().startsWith('|')) {
+            endLine++;
+        }
+
+        // Determine column index based on cursor position
+        const textBeforeCursorInLine = currentLine.substring(0, start - (value.lastIndexOf('\n', start - 1) + 1));
+        const colIdx = (textBeforeCursorInLine.match(/\|/g) || []).length;
+
+        // Update each line in the table block
+        for (let i = startLine; i <= endLine; i++) {
+            let rowParts = lines[i].split('|');
+            // rowParts for "| A | B |" is ["", " A ", " B ", ""]
+            
+            let insertValue = '   ';
+            if (lines[i].includes('---')) {
+                insertValue = ' --- ';
+            }
+            
+            // Insert the new cell at the calculated index
+            // colIdx 1 means after the first '|', which is index 1 in rowParts
+            rowParts.splice(colIdx + 1, 0, insertValue);
+            lines[i] = rowParts.join('|');
+        }
+
+        editor.value = lines.join('\n');
+        
+        // Adjust cursor position to the new cell
+        const newPreviousNewline = editor.value.lastIndexOf('\n', start); // Rough estimate
+        // For simplicity, just place cursor back near where it was, but it's hard to be perfect
+        // Let's just update and let the user continue.
+        updatePreview();
+        socket.emit('text_change', { content: editor.value });
+        return true;
+    }
+
+    function toggleFormat(prefix, suffix) {
+        if (!suffix) suffix = prefix;
+        
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        const value = editor.value;
+        
+        const selectedText = value.substring(start, end);
+        const before = value.substring(0, start);
+        const after = value.substring(end);
+        
+        // Simple wrapping logic
+        // Future improvement: Check if already wrapped and unwrap
+        const newText = prefix + selectedText + suffix;
+        
+        editor.value = before + newText + after;
+        
+        // If text was selected, keep the selection around the new wrapped text
+        // If no text was selected, place cursor inside the tags
+        if (start === end) {
+            editor.selectionStart = editor.selectionEnd = start + prefix.length;
+        } else {
+            editor.selectionStart = start;
+            editor.selectionEnd = start + newText.length;
+        }
+        
+        updatePreview();
+        socket.emit('text_change', { content: editor.value });
+    }
+
+    function insertText(text) {
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        editor.value = editor.value.substring(0, start) + text + editor.value.substring(end);
+        editor.selectionStart = editor.selectionEnd = start + text.length;
+        updatePreview();
+        // Emit change immediately
+        socket.emit('text_change', { content: editor.value });
+    }
+
+    function handleEnterKey(e) {
+        const start = editor.selectionStart;
+        const value = editor.value;
+        
+        const previousNewline = value.lastIndexOf('\n', start - 1);
+        const currentLine = value.substring(previousNewline + 1, start);
+
+        // 1. Table Row Check (starts with |)
+        if (currentLine.trim().startsWith('|')) {
+            e.preventDefault();
+            const colCount = (currentLine.match(/\|/g) || []).length - 1;
+            if (colCount > 0) {
+                const newRow = '\n| ' + Array(colCount).fill(' ').join(' | ') + ' |';
+                insertText(newRow);
+                return;
+            }
+        }
+
+        // 2. List Marker Check
+        const listRegex = /^(\s*)([-*]|\d+\.)\s/;
+        const match = currentLine.match(listRegex);
+
+        if (match) {
+            e.preventDefault();
+            const fullMarker = match[0]; 
+            const contentAfterMarker = currentLine.substring(fullMarker.length).trim();
+
+            if (contentAfterMarker.length === 0) {
+                const lineStart = previousNewline + 1;
+                editor.value = value.substring(0, lineStart) + value.substring(start);
+                editor.selectionStart = editor.selectionEnd = lineStart;
+            } else {
+                if (match[2].match(/\d+\./)) {
+                    const currentNum = parseInt(match[2]);
+                    const prefix = match[1];
+                    const nextMarker = `\n${prefix}${currentNum + 1}. `;
+                    insertText(nextMarker);
+                } else {
+                    insertText('\n' + fullMarker);
+                }
+            }
+            updatePreview();
+            socket.emit('text_change', { content: editor.value });
+        } else {
+            // No list match: Insert double newline for block/paragraph break
+            e.preventDefault();
+            insertText('\n\n');
+        }
+    }
+
+    // --- Scroll Sync ---
+    let activePane = null;
+
+    editor.addEventListener('mouseover', () => { activePane = editor; });
+    preview.addEventListener('mouseover', () => { activePane = preview; });
+
+    editor.addEventListener('scroll', () => {
+        if (activePane === editor) {
+            const percentage = editor.scrollTop / (editor.scrollHeight - editor.clientHeight);
+            // If content is short, percentage might be NaN or Infinity, handle gracefully
+            if (isFinite(percentage)) {
+                preview.scrollTop = percentage * (preview.scrollHeight - preview.clientHeight);
+            }
+        }
+    });
+
+    preview.addEventListener('scroll', () => {
+        if (activePane === preview) {
+            const percentage = preview.scrollTop / (preview.scrollHeight - preview.clientHeight);
+            if (isFinite(percentage)) {
+                editor.scrollTop = percentage * (editor.scrollHeight - editor.clientHeight);
+            }
+        }
+    });
+
+</script>
+
+</body>
+</html>
